@@ -295,8 +295,6 @@ defmodule AshClickhouse.DataLayerCrudTest do
     end
 
     test "combination_of/3 refuses a combination without parts" do
-      q = DataLayer.resource_to_query(FakeResource, nil)
-
       assert {:error, _reason} = DataLayer.combination_of([], FakeResource, nil)
     end
 
@@ -427,6 +425,20 @@ defmodule AshClickhouse.DataLayerCrudTest do
                {:query, sql, _} -> String.contains?(sql, "WHERE")
                _ -> false
              end)
+    end
+
+    test "debug log line includes SQL and bound params when debug is enabled" do
+      q = DataLayer.resource_to_query(FakeResource, nil)
+      filter = %Ash.Filter{expression: %{operator: :>, left: %{name: :age}, right: %{value: 18}}}
+      {:ok, q2} = DataLayer.filter(q, filter, FakeResource)
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :debug], fn ->
+          assert {:ok, [_]} = DataLayer.run_query(q2, FakeResource)
+        end)
+
+      assert log =~ "AshClickhouse: SELECT"
+      assert log =~ "[18]"
     end
   end
 

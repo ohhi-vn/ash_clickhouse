@@ -110,4 +110,13 @@ defmodule AshClickhouse.ErrorTest do
       end
     end
   end
+
+  # ── Error ───────────────────────────────────────────────────────────────────
+
+  test "client_error_modules/0 lists the clickhouse client error modules" do
+    modules = Error.client_error_modules()
+    assert ClickHouse.QueryError in modules
+    assert ClickHouse.ConnectionError in modules
+    assert Error.client_error?(%ClickHouse.QueryError{message: "x"})
+  end
 end

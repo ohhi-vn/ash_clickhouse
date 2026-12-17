@@ -88,7 +88,7 @@ defmodule Mix.Tasks.AshClickhouse.Helpers do
         []
 
       app ->
-        Application.load(app)
+        _ = Application.load(app)
         Application.spec(app, :modules) || []
     end
   rescue

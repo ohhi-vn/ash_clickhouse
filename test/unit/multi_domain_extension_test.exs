@@ -10,6 +10,7 @@ defmodule AshClickhouse.MultiDomainExtensionTest do
   use ExUnit.Case, async: true
   import ExUnit.CaptureIO
 
+  alias Ash.Domain.Info
   alias AshClickhouse.DataLayer.Extension
   alias AshClickhouse.Migration
 
@@ -215,13 +216,9 @@ defmodule AshClickhouse.MultiDomainExtensionTest do
 
   describe "domain resource enumeration" do
     test "Ash.Domain.Info.resources/1 lists each domain's ClickHouse resources" do
-      assert AshClickhouse.MultiDomainExtensionTest.OrderA in Ash.Domain.Info.resources(
-               AshClickhouse.MultiDomainExtensionTest.DomainA
-             )
+      assert OrderA in Info.resources(DomainA)
 
-      assert AshClickhouse.MultiDomainExtensionTest.ProductB in Ash.Domain.Info.resources(
-               AshClickhouse.MultiDomainExtensionTest.DomainB
-             )
+      assert ProductB in Info.resources(DomainB)
     end
 
     test "all resources share the ClickHouse data layer" do

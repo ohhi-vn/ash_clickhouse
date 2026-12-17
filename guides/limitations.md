@@ -64,3 +64,13 @@ query is built, rather than failing while the query runs.
 Failures from the ClickHouse client are wrapped in
 `AshClickhouse.Error.ClickhouseError`, which carries `:message`, `:query`,
 `:params`, and `:reason`. This keeps Ash error presentation consistent.
+
+Where the layer cannot compute something, it fails closed by default: an
+untranslatable filter or a failed relationship aggregate raises
+(`AshClickhouse.Error.QueryError`) instead of returning less-restrictive
+results or a placeholder value. Both behaviours can be relaxed with the
+`:raise_on_untranslatable_filter` and `:raise_on_aggregate_failure` config
+keys — see [Configuration](configuration.md#fallback-behaviour). The one
+documented warn-and-continue path is in-memory calculation evaluation,
+where a single bad calculation is skipped with a warning rather than
+failing the whole read.

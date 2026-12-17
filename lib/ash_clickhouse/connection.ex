@@ -129,7 +129,7 @@ defmodule AshClickhouse.Connection do
     # exception (a genuine bug in the library or caller) propagates with its
     # original stacktrace rather than being mislabelled as a ClickHouse error.
     e in @client_error_modules ->
-      Logger.debug("AshClickhouse.Connection.query failed: #{Exception.message(e)}")
+      Logger.debug(fn -> "AshClickhouse.Connection.query failed: #{Exception.message(e)}" end)
       {:error, AshClickhouse.Error.wrap_clickhouse_error(e)}
   end
 
@@ -175,7 +175,10 @@ defmodule AshClickhouse.Connection do
     ClickHouse.query(conn, statement, rows, with_default_format(opts))
   rescue
     e in @client_error_modules ->
-      Logger.debug("AshClickhouse.Connection.insert_rows failed: #{Exception.message(e)}")
+      Logger.debug(fn ->
+        "AshClickhouse.Connection.insert_rows failed: #{Exception.message(e)}"
+      end)
+
       {:error, AshClickhouse.Error.wrap_clickhouse_error(e)}
   end
 
@@ -238,7 +241,10 @@ defmodule AshClickhouse.Connection do
     :ok
   rescue
     e ->
-      Logger.debug("AshClickhouse.Connection.do_stop_client rescued on shutdown: #{inspect(e)}")
+      Logger.debug(fn ->
+        "AshClickhouse.Connection.do_stop_client rescued on shutdown: #{inspect(e)}"
+      end)
+
       :ok
   end
 

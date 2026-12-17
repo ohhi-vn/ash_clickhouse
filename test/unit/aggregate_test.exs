@@ -407,6 +407,7 @@ defmodule AshClickhouse.AggregateTest do
 
     test "same-table batch falls back to default_value when raising is disabled" do
       Application.put_env(:ash_clickhouse, :raise_on_aggregate_failure, false)
+      on_exit(fn -> Application.delete_env(:ash_clickhouse, :raise_on_aggregate_failure) end)
 
       records = [struct(UserResource, id: "id-1", age: 30)]
 
@@ -421,8 +422,6 @@ defmodule AshClickhouse.AggregateTest do
 
       [record] = Aggregate.attach(records, [agg], UserResource, ErrRepo, [])
       assert record.aggregates[:s] == 0
-    after
-      Application.delete_env(:ash_clickhouse, :raise_on_aggregate_failure)
     end
 
     test "belongs_to batch raises by default when the query fails" do
@@ -444,6 +443,7 @@ defmodule AshClickhouse.AggregateTest do
 
     test "belongs_to batch falls back to default_value when raising is disabled" do
       Application.put_env(:ash_clickhouse, :raise_on_aggregate_failure, false)
+      on_exit(fn -> Application.delete_env(:ash_clickhouse, :raise_on_aggregate_failure) end)
 
       records = [struct(MemberResource, id: "m1", team_id: "t1")]
 
@@ -458,8 +458,6 @@ defmodule AshClickhouse.AggregateTest do
 
       [record] = Aggregate.attach(records, [agg], MemberResource, ErrRepo, [])
       assert record.aggregates[:c] == 0
-    after
-      Application.delete_env(:ash_clickhouse, :raise_on_aggregate_failure)
     end
   end
 end

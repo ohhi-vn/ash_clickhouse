@@ -96,6 +96,11 @@ defmodule AshClickhouse.Release do
             Logger.info("AshClickhouse.Release: Database ready")
 
           {:error, reason} ->
+            # Best-effort by design: database creation is a convenience for
+            # fresh clusters (the database may legitimately be managed
+            # externally). Log loudly and continue — if the database really
+            # is unreachable, the migration attempt below fails with its
+            # own error instead of being masked here.
             Logger.error("AshClickhouse.Release: Failed to create database: #{inspect(reason)}")
         end
       else

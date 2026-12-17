@@ -189,6 +189,22 @@ Guides are available under [guides/](guides/):
 - [Telemetry](guides/telemetry.md)
 - [Limitations](guides/limitations.md)
 
+## Development
+
+The fast quality gate — the same steps CI runs — is one command:
+
+```sh
+mix quality        # format check, compile --warnings-as-errors, Credo strict, unit tests
+```
+
+`mix test.ci` runs the identical steps. Dialyzer is deliberately separate
+because building its PLT is slow:
+
+```sh
+mix dialyzer
+mix coveralls      # unit tests with coverage (same as `mix test --cover`)
+```
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

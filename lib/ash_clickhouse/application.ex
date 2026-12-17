@@ -11,8 +11,8 @@ defmodule AshClickhouse.Application do
     # Create shared caches at boot. Their owner must be a long-lived
     # application process rather than an arbitrary request process, otherwise
     # ETS deletes the tables when the first request exits.
-    ensure_cache(@repo_cache)
-    ensure_cache(@metadata_cache)
+    :ok = ensure_cache(@repo_cache)
+    :ok = ensure_cache(@metadata_cache)
 
     children = []
 
@@ -23,7 +23,8 @@ defmodule AshClickhouse.Application do
   defp ensure_cache(table) do
     case :ets.whereis(table) do
       :undefined ->
-        :ets.new(table, [:named_table, :public, {:read_concurrency, true}])
+        _ = :ets.new(table, [:named_table, :public, {:read_concurrency, true}])
+        :ok
 
       _ ->
         :ok

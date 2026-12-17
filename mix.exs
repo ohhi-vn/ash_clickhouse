@@ -4,7 +4,7 @@ defmodule AshClickhouse.MixProject do
   def project do
     [
       app: :ash_clickhouse,
-      version: "0.8.0",
+      version: "0.9.0",
       elixir: "~> 1.17",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -25,6 +25,10 @@ defmodule AshClickhouse.MixProject do
       test_coverage: [
         tool: Mix.Tasks.Test.Coverage,
         output: "cover",
+        # 85% is the suite floor. Deliberately not chased per module:
+        # generated `Inspect.*` implementations emitted by `use
+        # Ash.Query.Function`, and defensive rescue/shutdown branches that
+        # only run on malformed input or process teardown.
         summary: [threshold: 85]
       ],
       consolidate_protocols: Mix.env() != :test,
@@ -41,6 +45,20 @@ defmodule AshClickhouse.MixProject do
     [
       extra_applications: [:logger],
       mod: {AshClickhouse.Application, []}
+    ]
+  end
+
+  def cli do
+    [
+      preferred_envs: [
+        quality: :test,
+        coveralls: :test,
+        "test.ci": :test,
+        "test.unit": :test,
+        "test.integration": :test,
+        "test.integration.direct": :test,
+        "test.integration.apple_container": :test
+      ]
     ]
   end
 
@@ -93,22 +111,43 @@ defmodule AshClickhouse.MixProject do
           AshClickhouse.DataLayer,
           AshClickhouse.Query
         ],
-        "Schema Helpers": [
-          AshClickhouse.Migration
+        "Schema & Migrations": [
+          AshClickhouse.Migration,
+          AshClickhouse.MigrationGenerator,
+          AshClickhouse.MigrationRunner,
+          AshClickhouse.Release,
+          AshClickhouse.Schema
         ],
         "Data Layer Modules": [
+          AshClickhouse.DataLayer.Aggregate,
+          AshClickhouse.DataLayer.Calculations,
           AshClickhouse.DataLayer.Dsl,
+          AshClickhouse.DataLayer.Dsl.Macros,
+          AshClickhouse.DataLayer.Insert,
           AshClickhouse.DataLayer.QueryBuilder,
-          AshClickhouse.DataLayer.Types
+          AshClickhouse.DataLayer.Record,
+          AshClickhouse.DataLayer.Types,
+          AshClickhouse.Functions.Match
         ],
-        "Repo Helpers": [
+        "Repo & Connection": [
+          AshClickhouse.Connection,
+          AshClickhouse.Identifier,
           AshClickhouse.Repo
+        ],
+        "Mix Tasks & Extensions": [
+          AshClickhouse.DataLayer.Extension,
+          Mix.Tasks.AshClickhouse.Helpers,
+          Mix.Tasks.AshClickhouse.Migrate,
+          Mix.Tasks.AshClickhouse.Setup
         ],
         Observability: [
           AshClickhouse.Telemetry
         ],
         "Error Handling": [
-          AshClickhouse.Error
+          AshClickhouse.Error,
+          AshClickhouse.Error.ClickhouseError,
+          AshClickhouse.Error.ConfigurationError,
+          AshClickhouse.Error.QueryError
         ]
       ]
     ]
@@ -134,9 +173,20 @@ defmodule AshClickhouse.MixProject do
     ]
   end
 
+  # The fast CI gate shared by CI and local development. Dialyzer is kept out
+  # of this alias and runs as its own CI job because building the PLT is slow.
+  defp quality_steps do
+    [
+      "format --check-formatted",
+      "compile --warnings-as-errors",
+      "credo --strict",
+      "test --exclude integration"
+    ]
+  end
+
   defp aliases do
     [
-      "test.ci": ["credo --strict", "test --exclude integration"],
+      "test.ci": quality_steps(),
       test: ["test --exclude integration"],
       "test.unit": ["test --exclude integration"],
       "test.integration": ["test --only integration"],
@@ -148,9 +198,9 @@ defmodule AshClickhouse.MixProject do
         "test --only integration"
       ],
       # Testing & Coverage
-      coveralls: ["test --cover", "coveralls.html"],
+      coveralls: ["test --cover"],
       # Code Quality
-      quality: ["format --check-formatted", "credo --strict", "dialyzer"]
+      quality: quality_steps()
     ]
   end
 end

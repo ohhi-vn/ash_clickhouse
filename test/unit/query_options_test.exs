@@ -5,8 +5,6 @@ defmodule AshClickhouse.QueryOptionsTest do
   """
   use ExUnit.Case, async: false
 
-  import Ash.Query
-
   alias AshClickhouse.CompatCustomer
   alias AshClickhouse.DataLayer
   alias AshClickhouse.DataLayer.QueryBuilder

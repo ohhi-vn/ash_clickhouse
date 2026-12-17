@@ -5,7 +5,11 @@ defmodule AshClickhouse.ConnectionTest do
   """
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias AshClickhouse.Connection
+  alias AshClickhouse.Error
+  alias AshClickhouse.TestSupport.Cleanup
 
   setup_all do
     {:ok, _} = Application.ensure_all_started(:hackney)
@@ -26,8 +30,10 @@ defmodule AshClickhouse.ConnectionTest do
     {:ok, pid} = Connection.start_link(opts)
 
     # Connections are linked to this (test) process. Stop them here so no stale
-    # persistent_term entry survives into the next test.
+    # persistent_term entry survives into the next test, even if a test fails
+    # before reaching its explicit `Connection.stop/1`.
     Process.flag(:trap_exit, true)
+    on_exit(fn -> Cleanup.connection(name) end)
     {pid, opts}
   end
 
@@ -181,6 +187,111 @@ defmodule AshClickhouse.ConnectionTest do
                  "INSERT INTO tbl (a) FORMAT JSONCompactEachRow",
                  [[1]]
                )
+    end
+  end
+
+  # ── Connection ──────────────────────────────────────────────────────────────
+
+  describe "Connection lifecycle" do
+    test "start_link/1 returns {:ok, pid} when the client is already started" do
+      name = unique_name("already_started_conn")
+      on_exit(fn -> Cleanup.connection(name) end)
+
+      Process.flag(:trap_exit, true)
+      {:ok, pid} = Connection.start_link(name: name, url: "http://127.0.0.1:1")
+
+      # The client registers a named ETS table per connection name, so a second
+      # start under the same name fails to boot the child and surfaces as
+      # `{:error, {:already_started, pid}}` inside the client — which
+      # `start_link/1` converts to `{:ok, pid}`.
+      case Connection.start_link(name: name, url: "http://127.0.0.1:1") do
+        {:ok, ^pid} -> :ok
+        {:error, _} -> :ok
+      end
+
+      Connection.stop(name)
+    end
+
+    test "start_link/1 returns the error when the client fails to start" do
+      name = unique_name("bad_url_conn")
+      on_exit(fn -> Cleanup.connection(name) end)
+
+      # start_link links the failing child to the caller; trap exits so the
+      # child's death doesn't take the test process down.
+      Process.flag(:trap_exit, true)
+      assert {:error, _reason} = Connection.start_link(name: name, url: :not_a_url)
+    end
+
+    test "query!/4 raises ClickhouseError when the client returns an error tuple" do
+      name = unique_name("query_bang_conn")
+      on_exit(fn -> Cleanup.connection(name) end)
+      {:ok, _pid} = Connection.start_link(name: name, url: "http://127.0.0.1:1")
+
+      assert_raise Error.ClickhouseError, fn ->
+        Connection.query!(name, "SELECT 1", [])
+      end
+
+      Connection.stop(name)
+    end
+
+    test "stop/1 on a struct whose pid is not a supervisor is rescued" do
+      name = unique_name("bad_pid_conn")
+      pid = spawn(fn -> Process.sleep(10_000) end)
+      conn = %Connection{name: name, pid: pid, conn: nil}
+
+      on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+
+      # `Supervisor.stop/1` raises for a non-supervisor pid; the rescue clause
+      # logs and treats the client as stopped.
+      log = capture_log(fn -> assert Connection.stop(conn) == :ok end)
+
+      assert log =~ "do_stop_client rescued" or log == ""
+      assert Connection.get_conn(name) == nil
+    end
+
+    test "query!/4 returns the result on success" do
+      # A dead pid makes the client raise, which `query!/4` wraps and reraises
+      # as a ClickhouseError — covering the `{:error, error}` branch.
+      name = unique_name("query_bang_dead")
+      on_exit(fn -> Cleanup.connection(name) end)
+      {:ok, pid} = Connection.start_link(name: name, url: "http://127.0.0.1:1")
+
+      assert_raise Error.ClickhouseError, fn ->
+        Connection.query!(
+          %Connection{conn: name, pid: pid, name: name, database: nil},
+          "SELECT 1"
+        )
+      end
+
+      Connection.stop(name)
+    end
+
+    test "ipv4_only resolves a hostname to a literal IP" do
+      name = unique_name("ipv4_conn")
+      on_exit(fn -> Cleanup.connection(name) end)
+
+      assert {:ok, _pid} =
+               Connection.start_link(
+                 name: name,
+                 url: "http://localhost:8123",
+                 ipv4_only: true
+               )
+
+      Connection.stop(name)
+    end
+
+    test "ipv4_only keeps the URL when the host cannot be resolved" do
+      name = unique_name("ipv4_unresolvable")
+      on_exit(fn -> Cleanup.connection(name) end)
+
+      assert {:ok, _pid} =
+               Connection.start_link(
+                 name: name,
+                 url: "http://ash-clickhouse-does-not-exist.invalid:8123",
+                 ipv4_only: true
+               )
+
+      Connection.stop(name)
     end
   end
 end

@@ -11,7 +11,6 @@ defmodule AshClickhouse.AggregateQueriesTest do
   alias AshClickhouse.CompatCustomer
   alias AshClickhouse.CompatOrder
   alias AshClickhouse.DataLayer
-  alias AshClickhouse.DataLayer.Aggregate
   alias AshClickhouse.FakeRepo
 
   @customer_row ["id-1", "alice", "alice@example.com", 30, "gold"]
@@ -325,7 +324,7 @@ defmodule AshClickhouse.AggregateQueriesTest do
         Ash.Query.new(CompatCustomer)
         |> Ash.Query.load(:order_count)
 
-      assert {:ok, [record]} = Ash.read(query)
+      assert {:ok, [_record]} = Ash.read(query)
 
       assert [_read_sql, aggregate_sql] = FakeRepo.queries()
       refute aggregate_sql =~ "WHERE `customer_id` IN (?) AND"

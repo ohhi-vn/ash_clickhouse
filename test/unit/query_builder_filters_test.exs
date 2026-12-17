@@ -149,27 +149,21 @@ defmodule AshClickhouse.QueryBuilderFiltersTest do
       filter = %{operator: :unknown_op, left: ref(:a), right: %{value: 1}}
 
       Application.put_env(:ash_clickhouse, :raise_on_untranslatable_filter, false)
+      on_exit(fn -> Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter) end)
 
-      try do
-        assert ExUnit.CaptureLog.capture_log(fn ->
-                 assert where(filter) == {"", []}
-               end) =~ "dropping untranslatable filter"
-      after
-        Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter)
-      end
+      assert ExUnit.CaptureLog.capture_log(fn ->
+               assert where(filter) == {"", []}
+             end) =~ "dropping untranslatable filter"
     end
 
     test "when raise_on_untranslatable_filter is enabled, an unknown filter raises" do
       filter = %{operator: :unknown_op, left: ref(:a), right: %{value: 1}}
 
       Application.put_env(:ash_clickhouse, :raise_on_untranslatable_filter, true)
+      on_exit(fn -> Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter) end)
 
-      try do
-        assert_raise AshClickhouse.Error.QueryError, fn ->
-          where(filter)
-        end
-      after
-        Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter)
+      assert_raise AshClickhouse.Error.QueryError, fn ->
+        where(filter)
       end
     end
 
@@ -178,14 +172,11 @@ defmodule AshClickhouse.QueryBuilderFiltersTest do
       bad = %{operator: :unknown_op, left: ref(:a), right: %{value: 1}}
 
       Application.put_env(:ash_clickhouse, :raise_on_untranslatable_filter, false)
+      on_exit(fn -> Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter) end)
 
-      try do
-        assert ExUnit.CaptureLog.capture_log(fn ->
-                 assert where(%{op: :and, left: good, right: bad}) == {"", []}
-               end) =~ "dropping untranslatable filter"
-      after
-        Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter)
-      end
+      assert ExUnit.CaptureLog.capture_log(fn ->
+               assert where(%{op: :and, left: good, right: bad}) == {"", []}
+             end) =~ "dropping untranslatable filter"
     end
   end
 
@@ -210,6 +201,70 @@ defmodule AshClickhouse.QueryBuilderFiltersTest do
     test "numeric string limit is coerced to an integer" do
       {sql, _} = QueryBuilder.build_optimized_query(query(%{limit: "10"}))
       assert sql == "SELECT * FROM `users` LIMIT 10"
+    end
+  end
+
+  describe "QueryBuilder predicate fallbacks" do
+    test "ref with a binary attribute name" do
+      filter = %{operator: :eq, left: %Ash.Query.Ref{attribute: "name"}, right: "x"}
+      assert {" WHERE `name` = ?", ["x"]} = QueryBuilder.build_where_clause([filter])
+    end
+
+    test "bare atom and binary left-hand sides" do
+      assert {clause, [_]} =
+               QueryBuilder.build_where_clause([%{operator: :eq, left: :age, right: 1}])
+
+      assert clause == " WHERE `age` = ?"
+
+      assert {clause, [_]} =
+               QueryBuilder.build_where_clause([%{operator: :eq, left: "age", right: 1}])
+
+      assert clause == " WHERE `age` = ?"
+    end
+
+    test "like and ilike operators" do
+      assert {" WHERE `name` LIKE ?", ["x%"]} =
+               QueryBuilder.build_where_clause([%{operator: :like, left: :name, right: "x%"}])
+
+      assert {" WHERE `name` ILIKE ?", ["x%"]} =
+               QueryBuilder.build_where_clause([%{operator: :ilike, left: :name, right: "x%"}])
+    end
+
+    test "case-sensitive contains uses position()" do
+      Application.put_env(:ash_clickhouse, :case_sensitive_contains, true)
+
+      on_exit(fn -> Application.delete_env(:ash_clickhouse, :case_sensitive_contains) end)
+
+      assert {" WHERE position(`name`, ?) > 0", ["x"]} =
+               QueryBuilder.build_where_clause([%{operator: :contains, left: :name, right: "x"}])
+    end
+
+    test "empty in/not_in lists emit always-false/always-true literals" do
+      assert {" WHERE `name` IN (0)", []} =
+               QueryBuilder.build_where_clause([%{operator: :in, left: :name, right: []}])
+
+      assert {" WHERE `name` NOT IN (1)", []} =
+               QueryBuilder.build_where_clause([%{operator: :not_in, left: :name, right: []}])
+    end
+  end
+
+  # ==========================================================================
+  # 18. contains is case-insensitive; starts_with/ends_with are case-sensitive
+  # ==========================================================================
+
+  describe "string matching case sensitivity" do
+    test "contains uses positionCaseInsensitive (case-insensitive)" do
+      filter = %{operator: :contains, left: %{name: :name}, right: %{value: "John"}}
+      {sql, [param]} = QueryBuilder.build_where_clause([filter])
+      assert String.contains?(sql, "positionCaseInsensitive(`name`, ?)")
+      assert param == "John"
+    end
+
+    test "starts_with uses LIKE (case-sensitive)" do
+      filter = %{operator: :starts_with, left: %{name: :name}, right: %{value: "John"}}
+      {sql, [param]} = QueryBuilder.build_where_clause([filter])
+      assert String.contains?(sql, "`name` LIKE ?")
+      assert param == "John%"
     end
   end
 end

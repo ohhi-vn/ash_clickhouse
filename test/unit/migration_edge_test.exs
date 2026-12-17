@@ -207,4 +207,42 @@ defmodule AshClickhouse.MigrationEdgeTest do
       assert Enum.any?(statements, &String.contains?(&1, "ADD COLUMN IF NOT EXISTS `name`"))
     end
   end
+
+  describe "Migration.table_exists?/2 rescue path" do
+    defmodule RaisingRepo do
+      def query(_sql, _params), do: raise("boom")
+      def database, do: "db"
+    end
+
+    test "returns false when the repo query raises" do
+      refute Migration.table_exists?(AshClickhouse.TestResource, RaisingRepo)
+    end
+  end
+
+  describe "Migration.reverse_statement/1" do
+    test "reverses CREATE TABLE without IF NOT EXISTS" do
+      assert Migration.reverse_statement("CREATE TABLE `users` (`id` UUID)") ==
+               "DROP TABLE IF EXISTS `users`"
+    end
+
+    test "reverses CREATE TABLE IF NOT EXISTS with a bare table name" do
+      assert Migration.reverse_statement("CREATE TABLE IF NOT EXISTS users") ==
+               "DROP TABLE IF EXISTS users"
+    end
+
+    test "reverses ADD COLUMN and ADD INDEX, and returns nil for other ALTERs" do
+      assert Migration.reverse_statement(
+               "ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `name` String"
+             ) ==
+               "ALTER TABLE `users` DROP COLUMN IF NOT EXISTS `name`"
+
+      assert Migration.reverse_statement(
+               "ALTER TABLE `users` ADD INDEX IF NOT EXISTS `ix_age` `age` TYPE minmax GRANULARITY 1"
+             ) ==
+               "ALTER TABLE `users` DROP INDEX IF NOT EXISTS `ix_age`"
+
+      assert Migration.reverse_statement("ALTER TABLE `users` DROP COLUMN `name`") == nil
+      assert Migration.reverse_statement("INSERT INTO `users`") == nil
+    end
+  end
 end

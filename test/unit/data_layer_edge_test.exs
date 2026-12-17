@@ -646,9 +646,54 @@ defmodule AshClickhouse.DataLayerEdgeTest do
 
   describe "repo/1" do
     test "recreates the cache table if it was deleted" do
-      :ets.delete(:ash_clickhouse_repo_cache)
+      delete_repo_cache_table()
       assert DataLayer.repo(FakeResource) == AshClickhouse.DataLayerEdgeTest.FakeRepo
       assert :ets.whereis(:ash_clickhouse_repo_cache) != :undefined
+    end
+
+    test "clear_repo_cache!/0 tolerates a deleted cache table" do
+      delete_repo_cache_table()
+      assert DataLayer.clear_repo_cache!() == :ok
+      assert :ets.whereis(:ash_clickhouse_repo_cache) != :undefined
+    end
+  end
+
+  defp delete_repo_cache_table do
+    if :ets.whereis(:ash_clickhouse_repo_cache) != :undefined do
+      :ets.delete(:ash_clickhouse_repo_cache)
+    end
+  end
+
+  # ==========================================================================
+  # 3. run_query/2 guards against a missing repo
+  # ==========================================================================
+
+  describe "DataLayer.run_query/2 missing repo" do
+    test "raises a clear ConfigurationError instead of UndefinedFunctionError" do
+      defmodule ResourceWithoutRepo do
+        use Ash.Resource,
+          data_layer: AshClickhouse.DataLayer,
+          domain: nil
+
+        import AshClickhouse.DataLayer.Dsl.Macros
+
+        clickhouse do
+          table("no_repo_table")
+        end
+
+        attributes do
+          uuid_primary_key(:id)
+        end
+      end
+
+      DataLayer.clear_repo_cache!()
+
+      q = Query.new(ResourceWithoutRepo)
+      assert q.repo == nil
+
+      assert_raise AshClickhouse.Error.ConfigurationError, ~r/No repo configured/, fn ->
+        DataLayer.run_query(q, ResourceWithoutRepo)
+      end
     end
   end
 end

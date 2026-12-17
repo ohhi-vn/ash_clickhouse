@@ -281,4 +281,139 @@ defmodule AshClickhouse.InsertTest do
       assert encoded_naive == encoded_dt
     end
   end
+
+  # ── Insert ──────────────────────────────────────────────────────────────────
+
+  defmodule UuidAutogenResource do
+    use Ash.Resource, data_layer: AshClickhouse.DataLayer, domain: nil
+
+    attributes do
+      attribute(:id, :uuid, primary_key?: true, allow_nil?: false, default: &Ash.UUID.generate/0)
+    end
+  end
+
+  defmodule ModuleUuidAutogenResource do
+    use Ash.Resource, data_layer: AshClickhouse.DataLayer, domain: nil
+
+    attributes do
+      attribute(:id, Ash.Type.UUID,
+        primary_key?: true,
+        allow_nil?: false,
+        default: &Ash.UUID.generate/0
+      )
+    end
+  end
+
+  defmodule SecondPrecisionDateTimeResource do
+    use Ash.Resource, data_layer: AshClickhouse.DataLayer, domain: nil
+
+    import AshClickhouse.DataLayer.Dsl.Macros
+
+    clickhouse do
+      table("second_precision_dt")
+      repo(AshClickhouse.TestRepo)
+    end
+
+    attributes do
+      uuid_primary_key(:id)
+      attribute(:at, PlainSecondDateTime)
+    end
+  end
+
+  defmodule DateTimeResource do
+    use Ash.Resource, data_layer: AshClickhouse.DataLayer, domain: nil
+
+    import AshClickhouse.DataLayer.Dsl.Macros
+
+    clickhouse do
+      table("date_time_resource")
+      repo(AshClickhouse.TestRepo)
+    end
+
+    attributes do
+      uuid_primary_key(:id)
+      attribute(:at, :utc_datetime)
+    end
+  end
+
+  describe "Insert autogeneration and encoding fallbacks" do
+    test "fills in a missing uuid pk with a generated uuid" do
+      attrs =
+        Insert.changeset_to_insert_attrs(
+          %{attributes: %{}},
+          UuidAutogenResource
+        )
+
+      assert attrs[:id] =~ ~r/^[0-9a-f-]{36}$/
+    end
+
+    test "encode_bulk_value passes through unknown terms and non-DateTime64 datetimes" do
+      uuid_fields = MapSet.new()
+
+      # Non-struct fallback clause (`_ -> value`).
+      assert Insert.encode_attr_value(
+               :other,
+               :weird_term,
+               %{},
+               uuid_fields
+             ) ==
+               :weird_term
+
+      # `DateTime` on a `DateTime64(6)` column encodes as decimal Unix seconds.
+      {:ok, dt, _} = DateTime.from_iso8601("2024-01-02T03:04:05Z")
+
+      assert elem(
+               Insert.build_insert_rows(
+                 [%{"at" => dt}],
+                 DateTimeResource
+               ),
+               1
+             ) == [[nil, "1704164645.000000"]]
+    end
+
+    test "encode_bulk_value handles NaiveDateTime, 16-byte UUID binaries and plain DateTime columns" do
+      {:ok, naive} = NaiveDateTime.from_iso8601("2024-01-02T03:04:05")
+
+      assert elem(
+               Insert.build_insert_rows(
+                 [%{"at" => naive}],
+                 DateTimeResource
+               ),
+               1
+             ) == [[nil, "1704164645.000000"]]
+
+      # A 16-byte binary in a UUID column is converted to its string form.
+      uuid = "123e4567-e89b-12d3-a456-426614174000"
+      {:ok, uuid_bin} = Types.uuid_string_to_binary(uuid)
+
+      assert elem(
+               Insert.build_insert_rows(
+                 [%{"id" => uuid_bin}],
+                 DateTimeResource
+               ),
+               1
+             ) == [[uuid, nil]]
+
+      # A DateTime on a second-precision (plain DateTime) column encodes as epoch seconds.
+      {:ok, dt, _} = DateTime.from_iso8601("2024-01-02T03:04:05Z")
+
+      assert elem(
+               Insert.build_insert_rows(
+                 [%{"at" => dt}],
+                 SecondPrecisionDateTimeResource
+               ),
+               1
+             ) == [[nil, 1_704_164_645]]
+    end
+
+    test "changeset_to_insert_attrs fills in a missing uuid pk typed as the module" do
+      attrs =
+        Insert.changeset_to_insert_attrs(
+          %{attributes: %{}},
+          ModuleUuidAutogenResource
+        )
+
+      assert attrs[:id] =~ ~r/^[0-9a-f-]{36}$/
+    end
+  end
 end

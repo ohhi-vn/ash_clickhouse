@@ -167,4 +167,188 @@ defmodule AshClickhouse.DslTest do
       assert Dsl.partition_by(ResourceWithNestedHelper) == "ignored"
     end
   end
+
+  # ==========================================================================
+  # 6. index DSL macro is robust to key order
+  # ==========================================================================
+
+  describe "index DSL macro key order" do
+    test "compiles when keys are given in a different order" do
+      defmodule ResourceIndexReordered do
+        use Ash.Resource,
+          data_layer: AshClickhouse.DataLayer,
+          domain: nil
+
+        import AshClickhouse.DataLayer.Dsl.Macros
+
+        clickhouse do
+          table("reordered_index_table")
+          repo(AshClickhouse.TestRepo)
+          order_by("id")
+
+          index(expression: "user_id", type: "bloom_filter", name: :idx_user_id)
+        end
+
+        attributes do
+          uuid_primary_key(:id)
+          attribute(:user_id, :string)
+        end
+      end
+
+      indexes = Dsl.indexes(ResourceIndexReordered)
+
+      assert [
+               %{name: :idx_user_id, expression: "user_id", type: "bloom_filter", granularity: 1}
+             ] = indexes
+    end
+
+    test "raises a clear error when required index keys are missing" do
+      assert_raise ArgumentError, ~r/requires at least/, fn ->
+        defmodule ResourceIndexMissingKeys do
+          use Ash.Resource,
+            data_layer: AshClickhouse.DataLayer,
+            domain: nil
+
+          import AshClickhouse.DataLayer.Dsl.Macros
+
+          clickhouse do
+            table("missing_keys_table")
+            repo(AshClickhouse.TestRepo)
+            order_by("id")
+
+            index(name: :idx_x, type: "minmax")
+          end
+
+          attributes do
+            uuid_primary_key(:id)
+          end
+        end
+      end
+    end
+  end
+
+  # ==========================================================================
+  # 6b. duplicate index name is rejected
+  # ==========================================================================
+
+  describe "duplicate index names" do
+    test "raises when two indexes share a name" do
+      assert_raise ArgumentError, ~r/Duplicate ClickHouse index name/, fn ->
+        defmodule ResourceDuplicateIndex do
+          use Ash.Resource,
+            data_layer: AshClickhouse.DataLayer,
+            domain: nil
+
+          import AshClickhouse.DataLayer.Dsl.Macros
+
+          clickhouse do
+            table("dup_index_table")
+            repo(AshClickhouse.TestRepo)
+            order_by("id")
+
+            index(name: :idx_same, expression: "a", type: "minmax")
+            index(name: :idx_same, expression: "b", type: "minmax")
+          end
+
+          attributes do
+            uuid_primary_key(:id)
+            attribute(:a, :string)
+            attribute(:b, :string)
+          end
+        end
+      end
+    end
+  end
+
+  # ==========================================================================
+  # 12. DSL setters validate their argument types
+  # ==========================================================================
+
+  describe "DSL setter type validation" do
+    test "primary_key rejects a bare atom instead of a list" do
+      assert_raise FunctionClauseError, fn ->
+        defmodule ResourceBadPrimaryKey do
+          use Ash.Resource,
+            data_layer: AshClickhouse.DataLayer,
+            domain: nil
+
+          import AshClickhouse.DataLayer.Dsl.Macros
+
+          clickhouse do
+            table("bad_pk_table")
+            repo(AshClickhouse.TestRepo)
+            primary_key(:id)
+          end
+
+          attributes do
+            uuid_primary_key(:id)
+          end
+        end
+      end
+    end
+
+    test "table rejects a non-binary value" do
+      assert_raise FunctionClauseError, fn ->
+        defmodule ResourceBadTable do
+          use Ash.Resource,
+            data_layer: AshClickhouse.DataLayer,
+            domain: nil
+
+          import AshClickhouse.DataLayer.Dsl.Macros
+
+          clickhouse do
+            repo(AshClickhouse.TestRepo)
+            table(:not_a_string)
+          end
+
+          attributes do
+            uuid_primary_key(:id)
+          end
+        end
+      end
+    end
+
+    test "valid list/string values still compile" do
+      defmodule ResourceGoodPrimaryKey do
+        use Ash.Resource,
+          data_layer: AshClickhouse.DataLayer,
+          domain: nil
+
+        import AshClickhouse.DataLayer.Dsl.Macros
+
+        clickhouse do
+          table("good_pk_table")
+          repo(AshClickhouse.TestRepo)
+          primary_key([:id, :tenant])
+        end
+
+        attributes do
+          uuid_primary_key(:id)
+          attribute(:tenant, :string)
+        end
+      end
+
+      assert Dsl.primary_key(ResourceGoodPrimaryKey) == [:id, :tenant]
+    end
+  end
+
+  # ==========================================================================
+  # 17. Dsl.get_config/3 no longer rescues FunctionClauseError
+  # ==========================================================================
+
+  describe "Dsl.get_config/3" do
+    test "returns default for a resource without the config function" do
+      defmodule PlainModule do
+      end
+
+      # `Dsl.table/1` reads via the private `get_config/3`, which returns the
+      # configured value or the default (nil) when `__ash_clickhouse__/1` is
+      # not exported.
+      assert Dsl.table(PlainModule) == nil
+    end
+
+    test "returns the configured value when present" do
+      assert Dsl.table(AshClickhouse.TestResource) == "test_users"
+    end
+  end
 end

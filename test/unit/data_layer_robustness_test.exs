@@ -11,6 +11,7 @@ defmodule AshClickhouse.DataLayerRobustnessTest do
 
   alias AshClickhouse.Connection
   alias AshClickhouse.DataLayer
+  alias AshClickhouse.TestSupport.Cleanup
 
   describe "source/1 (item #6)" do
     test "resolves the table name without process-dictionary caching" do
@@ -40,7 +41,8 @@ defmodule AshClickhouse.DataLayerRobustnessTest do
 
   describe "Connection.stop/1 (item #7)" do
     test "stopping a started connection removes the cached struct" do
-      name = :test_stop_conn
+      name = :"test_stop_conn_#{System.unique_integer([:positive])}"
+      on_exit(fn -> Cleanup.connection(name) end)
 
       {:ok, _pid} =
         Connection.start_link(

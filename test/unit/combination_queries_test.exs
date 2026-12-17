@@ -8,7 +8,6 @@ defmodule AshClickhouse.CombinationQueriesTest do
   use ExUnit.Case, async: false
 
   import Ash.Expr
-  import Ash.Query
 
   alias Ash.Query.Combination
   alias AshClickhouse.CompatCustomer

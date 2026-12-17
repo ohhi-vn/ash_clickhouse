@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.9.0
+
+### Fixed
+
+- **In-memory calculation values that fail their declared type cast are no
+  longer returned uncast.** A value that `Ash.Type.cast_stored/3` rejects is
+  now treated like any other failed in-memory calculation: skipped with a
+  warning, absent from the record, and the rest of the read unaffected.
+- **`DataLayer.clear_repo_cache!/0` no longer raises when the repo-cache ETS
+  table does not exist** (e.g. the application was not started); it recreates
+  the table and clears it.
+- **Mis-ordered `@spec`s on `set_tenant/3`, `update_query/4` and
+  `destroy_query/4`** are corrected to match the `Ash.DataLayer` callback
+  argument order (return types and runtime behaviour are unchanged), and
+  `Aggregate.run/6`'s spec now reflects that it returns the results map
+  directly. `mix dialyzer` is green again (0 warnings).
+- **Expression calculations used for sorting now receive a proper
+  `%Ash.Resource.Calculation.Context{}`** (with `domain`/`resource` filled
+  in) instead of a plain map; previously-failing sorts are unaffected.
+
+### Changed
+
+- **Debug query logging is lazy.** The per-read `Logger.debug` line (SQL +
+  bound params) is only formatted when debug logging is enabled, so it costs
+  nothing at `:info` and above. Output is unchanged when debug is enabled —
+  note bound params are row data (see the telemetry guide).
+- **Internal decomposition, no public API change.** `DataLayer`'s run-query
+  orchestration moved to `AshClickhouse.DataLayer.QueryRunner`, and the
+  `QueryBuilder` seams moved to internal `Predicate`, `ValueExpression` and
+  `Combination` modules (all `@moduledoc false`); the public delegates and
+  generated SQL are unchanged.
+- **Dependencies updated** (patch/minor only, lockfile reviewed):
+  `ash 3.36.1 → 3.42.1`, `decimal 3.2.0 → 3.2.1`,
+  `telemetry 1.4.2 → 1.4.3`, `dialyxir 1.4.8 → 1.4.9`,
+  `ex_doc 0.40.4 → 0.40.5`, `ex_dna 1.5.4 → 1.6.0` (plus their transitive
+  bumps). `testcontainer_ex` stays pinned at `0.7.2` (the update to 0.9.x is
+  not compatible with the pin and is left for a separate change).
+
+### Tooling
+
+- **`mix quality` is now the single fast gate** shared with CI:
+  `format --check-formatted`, `compile --warnings-as-errors`, `credo --strict`
+  and the unit tests. `mix test.ci` runs the same steps; Dialyzer remains a
+  separate CI job.
+- **`mix coveralls` no longer invokes the non-existent `coveralls.html`
+  task**; it now runs `mix test --cover`.
+- **`Credo.Check.Design.DuplicatedCode` is enabled** (and green) — the
+  duplicated integration-test helpers it found moved to
+  `AshClickhouse.Test.IntegrationHelpers`.
+- **Unit tests are hermetic and order-independent**: global-state suites
+  clean up app env / connection cache entries via `on_exit`, telemetry
+  handlers are named module functions, and the former
+  `coverage_gaps_test.exs` / `review_fixes_test.exs` tests now live in their
+  feature-named files (total test count unchanged or higher).
+
+### Documentation
+
+- Documented the `:raise_on_aggregate_failure` config key (default `true`)
+  alongside `:raise_on_untranslatable_filter`, plus every fallback path and
+  whether it raises or warns-and-continues, in the configuration guide.
+- Documented that per-query debug logging includes bound parameter values
+  and is now formatted lazily (only when debug logging is enabled).
+- Completed the HexDocs module groups (`Connection`, `Release`,
+  `MigrationRunner`, `MigrationGenerator`, `Identifier`, the
+  `DataLayer.Aggregate` / `.Record` / `.Insert` / `.Calculations` modules,
+  Mix tasks, error structs); internal modules stay `@moduledoc false`.
+
 ## 0.8.0
 
 ### Features

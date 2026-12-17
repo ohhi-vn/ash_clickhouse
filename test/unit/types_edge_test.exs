@@ -248,4 +248,89 @@ defmodule AshClickhouse.TypesEdgeTest do
       assert :status in names
     end
   end
+
+  # ── Types ───────────────────────────────────────────────────────────────────
+
+  defmodule UuidNewType do
+    use Ash.Type.NewType, subtype_of: :uuid
+  end
+
+  defmodule TypeForwardingModule do
+    def type, do: :uuid
+  end
+
+  describe "Types.ash_type_to_clickhouse/1 fallbacks" do
+    test "unwraps NewTypes via subtype_of/0" do
+      assert Types.ash_type_to_clickhouse(UuidNewType) == "UUID"
+    end
+
+    test "unwraps modules exposing type/0" do
+      assert Types.ash_type_to_clickhouse(TypeForwardingModule) == "UUID"
+    end
+  end
+
+  describe "Types decode_value/2 datetime handling" do
+    @attr %{type: :utc_datetime}
+
+    test "parses a space-separated timestamp into a DateTime" do
+      assert %DateTime{year: 2024, month: 1, day: 2} =
+               Types.decode_value("2024-01-02 03:04:05", @attr)
+    end
+
+    test "keeps values that already carry a zone offset" do
+      assert %DateTime{year: 2024, month: 1, day: 2} =
+               Types.decode_value("2024-01-02T03:04:05Z", @attr)
+    end
+
+    test "passes through unparseable binaries, nil, structs and other terms" do
+      assert Types.decode_value("not-a-date", @attr) == "not-a-date"
+      assert Types.decode_value(nil, @attr) == nil
+
+      now = DateTime.utc_now()
+      assert Types.decode_value(now, @attr) == now
+      assert Types.decode_value(42, @attr) == 42
+    end
+  end
+
+  describe "Types decode_value/2 boolean fallback" do
+    test "passes through unrecognised boolean strings" do
+      assert Types.decode_value("maybe", %{type: :boolean}) == "maybe"
+    end
+  end
+
+  describe "Types metadata helpers passthrough clauses" do
+    test "uuid_attribute_names/1, atom_attribute_names/1 and attr_type_map/1 pass maps through" do
+      map = %{"precomputed" => true}
+      assert Types.uuid_attribute_names(map) == map
+      assert Types.atom_attribute_names(map) == map
+      assert Types.attr_type_map(map) == map
+    end
+  end
+
+  describe "Types uuid helpers" do
+    test "uuid_attribute_names/1 includes atom-typed :uuid attributes" do
+      defmodule AtomUuidResource do
+        use Ash.Resource, data_layer: AshClickhouse.DataLayer, domain: nil
+
+        attributes do
+          uuid_primary_key(:id)
+          attribute(:external_ref, :uuid, allow_nil?: true)
+        end
+      end
+
+      names = Types.uuid_attribute_names(AtomUuidResource)
+      assert MapSet.member?(names, :external_ref)
+      assert MapSet.member?(names, "external_ref")
+    end
+
+    test "uuid_string_to_binary/1 rejects 36-char strings that do not split into 5 segments" do
+      assert Types.uuid_string_to_binary(String.duplicate("a", 36)) == :error
+      assert Types.uuid_string_to_binary(42) == :error
+    end
+
+    test "uuid_like_string?/1 rejects non-binaries and short strings" do
+      refute Types.uuid_like_string?(123)
+      refute Types.uuid_like_string?("short")
+    end
+  end
 end

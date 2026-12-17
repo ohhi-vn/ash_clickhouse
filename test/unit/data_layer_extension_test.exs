@@ -276,4 +276,77 @@ defmodule AshClickhouse.DataLayer.ExtensionTest do
       assert Extension.migrate([], []) == :ok
     end
   end
+
+  # ── DataLayer.Extension ─────────────────────────────────────────────────────
+
+  describe "DataLayer.Extension.migrate/2 warning and rescue paths" do
+    defmodule IndexMismatchRepo do
+      def query("SELECT 1 FROM system.tables" <> _, _params), do: {:ok, result([[1]])}
+
+      def query("SELECT name, type, expr FROM system.data_skipping_indices" <> _, _params),
+        do: {:ok, result([["by_age", "set", "age"]])}
+
+      def query(_statement, _params), do: {:ok, result([])}
+
+      def database, do: "test_db"
+
+      defp result(rows),
+        do: %ClickHouse.Result{raw: "", meta: %{}, compressed: false, rows: rows, columns: []}
+    end
+
+    defmodule IndexedResource do
+      use Ash.Resource, data_layer: AshClickhouse.DataLayer, domain: nil
+
+      import AshClickhouse.DataLayer.Dsl.Macros
+
+      clickhouse do
+        table("indexed_mismatch")
+        repo(IndexMismatchRepo)
+
+        index(name: :by_age, expression: "age", type: "minmax", granularity: 1)
+      end
+
+      attributes do
+        uuid_primary_key(:id)
+        attribute(:age, :integer)
+      end
+    end
+
+    defmodule BrokenMigrationResource do
+      use Ash.Resource, data_layer: AshClickhouse.DataLayer, domain: nil
+
+      import AshClickhouse.DataLayer.Dsl.Macros
+
+      clickhouse do
+        table("broken_migration")
+        repo(IndexMismatchRepo)
+      end
+
+      attributes do
+        uuid_primary_key(:id)
+        attribute(:tags, {:array, :string}, allow_nil?: true)
+      end
+    end
+
+    test "prints index mismatch warnings during migrate" do
+      output =
+        capture_io(:stderr, fn ->
+          assert Extension.migrate([IndexMismatchRepo], [IndexedResource]) ==
+                   :ok
+        end)
+
+      assert output =~ "has type \"set\" in ClickHouse but is configured as \"minmax\""
+    end
+
+    test "reports resources whose migration cannot be generated without raising" do
+      output =
+        capture_io(:stderr, fn ->
+          assert Extension.migrate([IndexMismatchRepo], [
+                   BrokenMigrationResource
+                 ]) == :ok
+        end)
+
+      assert output =~ "Failed to generate migration"
+    end
+  end
 end

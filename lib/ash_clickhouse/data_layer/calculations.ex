@@ -72,7 +72,7 @@ defmodule AshClickhouse.DataLayer.Calculations do
            unknown_on_unknown_refs?: true
          ) do
       {:ok, value} ->
-        {:ok, cast_value(value, type, constraints)}
+        cast_value(value, type, constraints)
 
       :unknown ->
         {:error, :unevaluable_expression}
@@ -88,15 +88,26 @@ defmodule AshClickhouse.DataLayer.Calculations do
   defp calculate_in_memory(_calculation, _record, _resource),
     do: {:error, :unsupported_calculation}
 
-  defp cast_value(value, nil, _constraints), do: value
+  # A value that cannot be cast to the calculation's declared type is an
+  # error (surfaced via `warn_skipped/2`), not passed through raw: returning
+  # the uncast value would silently violate the expression's own type
+  # constraint (see the expression-calculations spec).
+  @spec cast_value(term(), module() | atom() | nil, keyword() | nil) ::
+          {:ok, term()} | {:error, term()}
+  defp cast_value(value, nil, _constraints), do: {:ok, value}
 
   defp cast_value(value, type, constraints) do
     case Ash.Type.cast_stored(type, value, constraints || []) do
-      {:ok, value} -> value
-      _ -> value
+      {:ok, casted} -> {:ok, casted}
+      :error -> {:error, :cast_failed}
+      {:error, reason} -> {:error, {:cast_failed, reason}}
     end
   end
 
+  # Deliberate warn-and-continue (see the moduledoc): a single failed
+  # in-memory calculation must not fail the whole read. The calculation is
+  # absent from the affected record and the failure is logged loudly, so
+  # this is a documented opt-out of fail-loud, not a silent fallback.
   defp warn_skipped(name, reason) do
     Logger.warning(
       "AshClickhouse: skipping failed in-memory calculation #{inspect(name)}: #{inspect(reason)}"

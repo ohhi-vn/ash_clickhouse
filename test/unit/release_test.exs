@@ -2,7 +2,10 @@ defmodule AshClickhouse.ReleaseTest do
   use ExUnit.Case, async: false
   import ExUnit.CaptureLog
 
+  alias AshClickhouse.Connection
+  alias AshClickhouse.MigrationRunner
   alias AshClickhouse.Release
+  alias AshClickhouse.TestSupport.Cleanup
   alias AshClickhouse.TestSupport.MigrationRepo
 
   defp unique_module_name, do: "Migration#{System.unique_integer([:positive])}"
@@ -23,6 +26,17 @@ defmodule AshClickhouse.ReleaseTest do
     """
   end
 
+  defp legacy_migration_file(module, version, up) do
+    """
+    defmodule #{module} do
+      use AshClickhouse.Schema
+      def repo, do: AshClickhouse.TestSupport.MigrationRepo
+      def version, do: "#{version}"
+      def change, do: #{inspect(up)}
+    end
+    """
+  end
+
   defp temp_migration_path(files) do
     path =
       Path.join(System.tmp_dir!(), "ash_clickhouse_release_#{System.unique_integer([:positive])}")
@@ -39,7 +53,7 @@ defmodule AshClickhouse.ReleaseTest do
 
   setup do
     {:ok, _pid} = MigrationRepo.start_link()
-    on_exit(fn -> MigrationRepo.stop() end)
+    on_exit(fn -> if Process.whereis(MigrationRepo), do: MigrationRepo.stop() end)
     :ok
   end
 
@@ -430,6 +444,8 @@ defmodule AshClickhouse.ReleaseTest do
           do: {:ok, AshClickhouse.ReleaseTest.result()}
       end
 
+      on_exit(fn -> Cleanup.connection(PlainRepo) end)
+
       log =
         capture_log(fn ->
           assert Release.migrate(PlainRepo, [PlainRepo]) == :ok
@@ -451,6 +467,8 @@ defmodule AshClickhouse.ReleaseTest do
         def query(_statement, [], _opts \\ []),
           do: {:ok, AshClickhouse.ReleaseTest.result()}
       end
+
+      on_exit(fn -> Cleanup.connection(OtpRepo) end)
 
       log =
         capture_log(fn ->
@@ -484,6 +502,123 @@ defmodule AshClickhouse.ReleaseTest do
 
     test "returns empty list for an empty resources list" do
       assert Release.find_resources([], resources: []) == []
+    end
+  end
+
+  # ── Release ─────────────────────────────────────────────────────────────────
+
+  describe "Release.rollback/4" do
+    test "rolls back applied migrations and removes their versions" do
+      module1 = unique_module_name()
+      module2 = unique_module_name()
+
+      path =
+        temp_migration_path([
+          {"20240101000000_create.exs",
+           legacy_migration_file(module1, "20240101000000", [
+             "CREATE TABLE IF NOT EXISTS `rb` (`id` UUID) ENGINE = MergeTree() ORDER BY `id`"
+           ])},
+          {"20240102000000_alter.exs",
+           legacy_migration_file(module2, "20240102000000", [
+             "ALTER TABLE `rb` ADD COLUMN IF NOT EXISTS `name` String"
+           ])}
+        ])
+
+      assert Release.migrate(MigrationRepo, [MigrationRepo], migration_path: path) == :ok
+      assert MapSet.size(MigrationRepo.versions()) == 2
+
+      MigrationRepo.reset_statements()
+
+      assert {:ok, %{rolled_back: rolled_back, skipped: []}} =
+               MigrationRunner.rollback(MigrationRepo, :all, migration_path: path)
+
+      assert length(rolled_back) == 2
+      assert MigrationRepo.versions() == MapSet.new()
+
+      statements = MigrationRepo.recorded_statements()
+      assert Enum.any?(statements, &(&1 == "ALTER TABLE `rb` DROP COLUMN IF NOT EXISTS `name`"))
+      assert Enum.any?(statements, &(&1 == "DROP TABLE IF EXISTS `rb`"))
+    end
+  end
+
+  describe "Release.find_resources/2" do
+    test "auto-discovers when no :resources option is given" do
+      assert is_list(Release.find_resources([], []))
+    end
+
+    test "returns the explicit :resources list" do
+      assert Release.find_resources([], resources: [Foo, Bar]) == [Foo, Bar]
+    end
+  end
+
+  describe "Release repo startup" do
+    defmodule ReleaseGapRepo do
+      use AshClickhouse.Repo, otp_app: :ash_clickhouse_release_gaps
+    end
+
+    # A plain fake repo (no `AshClickhouse.Repo` macro): it does not export
+    # `__ash_clickhouse_repo__/0`, so `Release.ensure_repo_started/1` is a
+    # no-op and no real connection is attempted. Its `otp_app` was never
+    # loaded, so `:code.priv_dir/1` raises and `Release` falls back to the
+    # relative "priv/repo/migrations" path.
+    defmodule ReleaseNoPrivRepo do
+      def otp_app, do: :ash_clickhouse_no_such_app_gaps
+
+      def create_database, do: {:ok, nil}
+
+      def query(_statement, _params \\ []),
+        do: {:ok, AshClickhouse.ReleaseTest.result()}
+
+      def insert_rows(_table, _rows, _opts \\ []), do: :ok
+    end
+
+    test "migrate/3 starts the repo connection and reuses it on the next run" do
+      Application.put_env(:ash_clickhouse_release_gaps, ReleaseGapRepo,
+        url: "http://127.0.0.1:1",
+        database: "release_gap_db"
+      )
+
+      path = temp_migration_path([])
+
+      on_exit(fn ->
+        Application.delete_env(:ash_clickhouse_release_gaps, ReleaseGapRepo)
+        Cleanup.connection(ReleaseGapRepo)
+      end)
+
+      # No ClickHouse server is running, so the migration itself fails — but the
+      # connection must have been started and cached for the repo.
+      assert {:error, _} = Release.migrate(ReleaseGapRepo, [ReleaseGapRepo], migration_path: path)
+      assert %Connection{} = Connection.get_conn(ReleaseGapRepo)
+
+      # Second run resolves the already-started connection (still fails to
+      # connect, but exercises the `%AshClickhouse.Connection{}` branch of
+      # `ensure_repo_started/1`).
+      assert {:error, _} = Release.migrate(ReleaseGapRepo, [ReleaseGapRepo], migration_path: path)
+    end
+
+    test "migrate/3 falls back to the relative migration path when priv_dir is missing" do
+      # `:code.priv_dir/1` raises for an app that was never loaded, exercising
+      # the rescue fallback to "priv/repo/migrations". Run inside an empty
+      # temp dir so the relative fallback path contains no migrations, and
+      # no `:migration_path` opt is passed — the fallback is what resolves.
+      dir =
+        Path.join(
+          System.tmp_dir!(),
+          "ash_clickhouse_no_priv_#{System.unique_integer([:positive])}"
+        )
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      log =
+        File.cd!(dir, fn ->
+          capture_log(fn ->
+            assert Release.migrate(ReleaseNoPrivRepo, [ReleaseNoPrivRepo]) == :ok
+          end)
+        end)
+
+      assert log =~ "Starting migration"
+      assert Connection.get_conn(ReleaseNoPrivRepo) == nil
     end
   end
 end

@@ -81,6 +81,133 @@ defmodule AshClickhouse.ExpressionCalculationsTest do
     test "an expression that cannot be rendered returns nil" do
       assert nil == QueryBuilder.build_value_expression(%{not: :an_expression})
     end
+
+    test "a typed wrapper around an unrenderable expression returns nil" do
+      expression = %Ash.Query.Function.Type{
+        arguments: [%{not: :an_expression}, Ash.Type.String, []]
+      }
+
+      assert nil == QueryBuilder.build_value_expression(expression)
+    end
+
+    test "special operator structs render concat/or/and/is_nil SQL" do
+      left = %Ash.Query.Ref{attribute: :first, relationship_path: []}
+      right = %Ash.Query.Ref{attribute: :last, relationship_path: []}
+
+      assert {"concat(`first`, `last`)", []} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Operator.Basic.Concat{
+                 left: left,
+                 right: right
+               })
+
+      assert {"(`first` OR ?)", [{nil, true}]} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Operator.Basic.Or{
+                 left: left,
+                 right: true
+               })
+
+      assert {"(`first` AND ?)", [{nil, false}]} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Operator.Basic.And{
+                 left: left,
+                 right: false
+               })
+
+      assert {"(`first` IS NULL)", []} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Operator.IsNil{
+                 left: left,
+                 right: true
+               })
+    end
+
+    test "an operator struct outside the value-expression table returns nil" do
+      expression = %Ash.Query.Operator.In{
+        left: %Ash.Query.Ref{attribute: :age, relationship_path: []},
+        right: [1, 2]
+      }
+
+      assert nil == QueryBuilder.build_value_expression(expression)
+    end
+
+    test "call operators render concat/or/and SQL and unknown calls return nil" do
+      left = %Ash.Query.Ref{attribute: :first, relationship_path: []}
+      right = %Ash.Query.Ref{attribute: :last, relationship_path: []}
+
+      assert {"concat(`first`, `last`)", []} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Call{
+                 name: :<>,
+                 args: [left, right],
+                 operator?: true
+               })
+
+      assert {"(`first` OR ?)", [{nil, true}]} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Call{
+                 name: :||,
+                 args: [left, true],
+                 operator?: true
+               })
+
+      assert {"(`first` AND ?)", [{nil, false}]} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Call{
+                 name: :&&,
+                 args: [left, false],
+                 operator?: true
+               })
+
+      assert nil ==
+               QueryBuilder.build_value_expression(%Ash.Query.Call{
+                 name: :unknown_value_call,
+                 args: [left],
+                 operator?: true
+               })
+    end
+
+    test "a ref with a binary attribute name renders quoted; a nameless ref returns nil" do
+      assert {"`name`", []} ==
+               QueryBuilder.build_value_expression(%Ash.Query.Ref{
+                 attribute: "name",
+                 relationship_path: []
+               })
+
+      assert nil ==
+               QueryBuilder.build_value_expression(%Ash.Query.Ref{
+                 attribute: %{not: :a_name},
+                 relationship_path: []
+               })
+    end
+  end
+
+  describe "operand helpers" do
+    alias AshClickhouse.DataLayer.QueryBuilder.ValueExpression
+
+    test "column_name resolves refs, maps, atoms, binaries and rejects structs/other terms" do
+      assert ValueExpression.column_name(%Ash.Query.Ref{attribute: %{name: :age}}) == :age
+      assert ValueExpression.column_name(%Ash.Query.Ref{attribute: :name}) == :name
+      assert ValueExpression.column_name(%Ash.Query.Ref{attribute: "email"}) == "email"
+      assert ValueExpression.column_name(%{__struct__: SomeStruct}) == nil
+      assert ValueExpression.column_name(%{name: :age}) == :age
+      assert ValueExpression.column_name(%{name: "email"}) == "email"
+      assert ValueExpression.column_name(:age) == :age
+      assert ValueExpression.column_name("email") == "email"
+      assert ValueExpression.column_name(123) == nil
+    end
+
+    test "referenced_column resolves refs/maps and rejects bare binaries/other terms" do
+      assert ValueExpression.referenced_column(%Ash.Query.Ref{attribute: %{name: :age}}) == :age
+      assert ValueExpression.referenced_column(%Ash.Query.Ref{attribute: :name}) == :name
+      assert ValueExpression.referenced_column(%Ash.Query.Ref{attribute: "email"}) == "email"
+      assert ValueExpression.referenced_column(%{__struct__: SomeStruct}) == nil
+      assert ValueExpression.referenced_column(%{name: :age}) == :age
+      assert ValueExpression.referenced_column(%{name: "email"}) == "email"
+      assert ValueExpression.referenced_column("literal") == nil
+      assert ValueExpression.referenced_column(123) == nil
+    end
+
+    test "unwrap_value extracts legacy %{value: _} wrappers but preserves structs" do
+      original = ~U[2024-01-02 03:04:05Z]
+      assert ValueExpression.unwrap_value(original) == original
+      assert ValueExpression.unwrap_value(%{value: 42}) == 42
+      assert ValueExpression.unwrap_value(42) == 42
+    end
   end
 
   describe "add_calculations/3" do

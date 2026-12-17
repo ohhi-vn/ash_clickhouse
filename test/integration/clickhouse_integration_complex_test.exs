@@ -15,6 +15,8 @@ defmodule AshClickhouse.ClickhouseIntegrationComplexTest do
   require Ash.Query
 
   alias AshClickhouse.ClickhouseContainer
+  alias AshClickhouse.Test.ContainerEngine
+  alias AshClickhouse.Test.IntegrationHelpers
   alias AshClickhouse.TestRepo
   alias AshClickhouse.TestResource
 
@@ -29,7 +31,7 @@ defmodule AshClickhouse.ClickhouseIntegrationComplexTest do
       conn = start_repo_and_create_database(url)
       %{mode: :direct, conn: conn}
     else
-      case AshClickhouse.Test.ContainerEngine.ensure_running() do
+      case ContainerEngine.ensure_running() do
         :ok ->
           case ClickhouseContainer.start() do
             {:ok, container} ->
@@ -74,13 +76,8 @@ defmodule AshClickhouse.ClickhouseIntegrationComplexTest do
     Application.put_env(:ash_clickhouse, TestRepo, repo_config)
   end
 
-  defp start_repo_and_create_database(url) do
-    {:ok, _} = start_supervised(TestRepo.child_spec([]))
-    {:ok, _} = TestRepo.query("CREATE DATABASE IF NOT EXISTS #{@test_database}", [])
-    {:ok, _} = TestRepo.query("DROP TABLE IF EXISTS #{@test_database}.test_users", [])
-    {:ok, _} = TestRepo.query(AshClickhouse.Migration.create_table_cql(TestResource), [])
-    url
-  end
+  defp start_repo_and_create_database(url),
+    do: IntegrationHelpers.start_repo_and_create_database(url)
 
   defp skip_unless_connected(context) do
     if Map.get(context, :conn) do
@@ -91,27 +88,7 @@ defmodule AshClickhouse.ClickhouseIntegrationComplexTest do
     end
   end
 
-  defp insert_raw!(rows) when is_list(rows) do
-    columns = [:id, :name, :email, :age]
-
-    values =
-      Enum.map(rows, fn row ->
-        row
-        |> Tuple.to_list()
-        |> Enum.map_join(", ", &quote_value/1)
-        |> then(&"(#{&1})")
-      end)
-
-    sql =
-      "INSERT INTO #{@test_database}.test_users (#{Enum.join(columns, ", ")}) VALUES " <>
-        Enum.join(values, ", ")
-
-    TestRepo.query!(sql, [])
-  end
-
-  defp quote_value(value) when is_binary(value), do: "'#{value}'"
-  defp quote_value(value) when is_integer(value), do: to_string(value)
-  defp quote_value(nil), do: "NULL"
+  defp insert_raw!(rows), do: IntegrationHelpers.insert_raw!(rows)
 
   # ── Complex filtering ────────────────────────────────────────────────────────
 

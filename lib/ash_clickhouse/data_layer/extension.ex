@@ -169,6 +169,10 @@ defmodule AshClickhouse.DataLayer.Extension do
         end)
       rescue
         e ->
+          # Codegen hook: report and continue with the remaining resources
+          # so one broken resource does not block migration generation for
+          # the rest. The failure is printed to the shell (not silent);
+          # `run_statements/4` has the same per-statement policy.
           Mix.shell().error(
             "Failed to generate migration for #{inspect(resource)}: #{Exception.message(e)}"
           )

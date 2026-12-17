@@ -8,6 +8,8 @@ defmodule AshClickhouse.MixTasksTest do
   import Mix.Tasks.AshClickhouse.Helpers
 
   alias AshClickhouse.DataLayer.Extension
+  alias AshClickhouse.TestSupport.Cleanup
+  alias Mix.Tasks.AshClickhouse.Helpers
   alias Mix.Tasks.AshClickhouse.Migrate
   alias Mix.Tasks.AshClickhouse.Setup
 
@@ -48,6 +50,7 @@ defmodule AshClickhouse.MixTasksTest do
 
       on_exit(fn ->
         Application.delete_env(:ash_clickhouse_mix_tasks, StartClientsRepo)
+        Cleanup.connection(name)
       end)
 
       assert start_clients([StartClientsRepo], name: name) == :ok
@@ -227,6 +230,31 @@ defmodule AshClickhouse.MixTasksTest do
         end)
 
       assert output =~ "No AshClickhouse.Repo modules found" or output == ""
+    end
+  end
+
+  # ── Mix.Tasks.AshClickhouse.Helpers ─────────────────────────────────────────
+
+  describe "Mix.Tasks.AshClickhouse.Helpers failure path" do
+    test "start_clients/2 raises when the connection cannot be started" do
+      defmodule FailingStartRepo do
+        use AshClickhouse.Repo, otp_app: :ash_clickhouse_failing_start_gaps
+      end
+
+      Application.put_env(:ash_clickhouse_failing_start_gaps, FailingStartRepo,
+        url: :not_a_valid_url
+      )
+
+      on_exit(fn ->
+        Application.delete_env(:ash_clickhouse_failing_start_gaps, FailingStartRepo)
+        Cleanup.connection(FailingStartRepo)
+      end)
+
+      assert_raise Mix.Error, ~r/Failed to start ClickHouse connection/, fn ->
+        Process.flag(:trap_exit, true)
+
+        Helpers.start_clients([FailingStartRepo])
+      end
     end
   end
 end

@@ -50,11 +50,34 @@ A few behaviours are controlled via `config :ash_clickhouse`:
 | Key | Default | Description |
 | --- | --- | --- |
 | `:raise_on_untranslatable_filter` | `true` | Raise (instead of warning) when a filter can't be translated to SQL. Fail-closed, so a `base_filter`/tenant scope can't be silently dropped. Set to `false` to revert to warning-only. |
+| `:raise_on_aggregate_failure` | `true` | Raise when a batched relationship-aggregate query fails, instead of falling back to each aggregate's `default_value`. Set to `false` to fall back (with a warning) — wrong numbers in reports are usually worse than a loud error. |
 
 ```elixir
 # config/config.exs
 config :ash_clickhouse, :raise_on_untranslatable_filter, false
+config :ash_clickhouse, :raise_on_aggregate_failure, false
 ```
+
+### Fallback behaviour
+
+Both switches above are fail-closed by default: a problem raises rather
+than returning silently wrong data. The remaining fallbacks are deliberate
+and always logged:
+
+- **In-memory calculations** that cannot be pushed down to SQL are evaluated
+  against the decoded record; one that fails (including a value that cannot
+  be cast to its declared type) is skipped with a warning and is absent from
+  that record, without failing the whole read.
+- **Unknown Ash types** with no `storage_type/1`, `subtype_of/0`, or
+  `type/0` mapping fall back to a ClickHouse `String` column with a warning,
+  so the misconfiguration surfaces instead of failing codegen.
+- **Connection failures** are returned as `{:error, reason}` tuples (never
+  silently swallowed) and propagated by the data layer.
+- **`Release.migrate/3`** treats database creation as best-effort: a failure
+  is logged as an error and migration continues; an unreachable database
+  then fails the migration itself with its own error.
+- **Rollbacks** skip migrations with no reversible statements, and say so
+  in the summary.
 
 The resource → repo resolution is cached in an ETS table for the life of the
 VM. Test suites that redefine resources or repo config between tests can clear

@@ -66,4 +66,29 @@ defmodule AshClickhouse.IdentifierTest do
       assert_raise ArgumentError, fn -> Identifier.validate_table!("1table") end
     end
   end
+
+  # ── Identifier ──────────────────────────────────────────────────────────────
+
+  test "sanitize!/1 and valid_identifier?/1 accept atoms" do
+    assert Identifier.sanitize!(:users) == "users"
+    assert Identifier.valid_identifier?(:ok_name)
+    refute Identifier.valid_identifier?(:"bad name")
+  end
+
+  # ==========================================================================
+  # 15. Identifier.valid_identifier?/1 is just the regex
+  # ==========================================================================
+
+  describe "Identifier.valid_identifier?/1" do
+    test "accepts valid identifiers" do
+      assert Identifier.valid_identifier?("ok_name")
+      assert Identifier.valid_identifier?(:OkName)
+    end
+
+    test "rejects invalid identifiers" do
+      refute Identifier.valid_identifier?("1bad")
+      refute Identifier.valid_identifier?("bad name")
+      refute Identifier.valid_identifier?("")
+    end
+  end
 end

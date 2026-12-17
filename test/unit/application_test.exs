@@ -2,6 +2,8 @@ defmodule AshClickhouse.ApplicationTest do
   @moduledoc "Unit tests for AshClickhouse.Application."
   use ExUnit.Case, async: false
 
+  alias AshClickhouse.DataLayer.Types
+
   @app_module AshClickhouse.Application
 
   setup do
@@ -57,13 +59,12 @@ defmodule AshClickhouse.ApplicationTest do
     ref = make_ref()
     parent = self()
 
-    requester =
-      spawn(fn ->
-        AshClickhouse.DataLayer.Types.uuid_attribute_names(AshClickhouse.TestResource)
+    {requester, monitor_ref} =
+      spawn_monitor(fn ->
+        Types.uuid_attribute_names(AshClickhouse.TestResource)
         send(parent, {:metadata_read, ref})
       end)
 
-    monitor_ref = Process.monitor(requester)
     assert_receive {:metadata_read, ^ref}
     assert_receive {:DOWN, ^monitor_ref, :process, ^requester, :normal}
 

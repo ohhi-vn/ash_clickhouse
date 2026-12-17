@@ -1,7 +1,8 @@
 defmodule AshClickhouse.QueryBuilderTest do
   @moduledoc "Unit tests for AshClickhouse.DataLayer.QueryBuilder."
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
+  alias AshClickhouse.DataLayer
   alias AshClickhouse.DataLayer.QueryBuilder
   alias AshClickhouse.Query
 
@@ -210,6 +211,106 @@ defmodule AshClickhouse.QueryBuilderTest do
       assert_raise ArgumentError, fn ->
         QueryBuilder.build_optimized_query(query(%{limit: :many}))
       end
+    end
+  end
+
+  describe "QueryBuilder distinct/sort interaction" do
+    test "appends sorted columns missing from a DISTINCT select list" do
+      {sql, _} =
+        QueryBuilder.build_optimized_query(
+          query(%{distinct: [:name], select: [:name], sorts: [{:age, :asc}]})
+        )
+
+      assert sql == "SELECT DISTINCT `name`, `age` FROM `users` ORDER BY `age` ASC"
+    end
+
+    test "ignores sorts whose field is not an atom" do
+      {sql, _} =
+        QueryBuilder.build_optimized_query(
+          query(%{distinct: [:id], select: [:id], sorts: [{"name", :asc}]})
+        )
+
+      assert sql == "SELECT DISTINCT `id` FROM `users` ORDER BY `name` ASC"
+    end
+
+    test "bare-atom sorts contribute columns to the DISTINCT select list" do
+      {sql, _} =
+        QueryBuilder.build_optimized_query(
+          query(%{distinct: [:id], select: [:id], sorts: [:name]})
+        )
+
+      assert String.starts_with?(sql, "SELECT DISTINCT `id`, `name` FROM")
+    end
+  end
+
+  # ==========================================================================
+  # 4. distinct + explicit select does not drop columns
+  # ==========================================================================
+
+  describe "build_optimized_query/1 distinct + select" do
+    test "emits the merged select list under DISTINCT, not just distinct columns" do
+      {sql, _} =
+        QueryBuilder.build_optimized_query(
+          query(%{select: [:id, :name, :email], distinct: [:name]})
+        )
+
+      assert sql == "SELECT DISTINCT `id`, `name`, `email` FROM `users`"
+    end
+
+    test "distinct with no explicit select only projects the distinct columns" do
+      {sql, _} = QueryBuilder.build_optimized_query(query(%{distinct: [:name]}))
+      assert sql == "SELECT DISTINCT `name` FROM `users`"
+    end
+  end
+
+  # ==========================================================================
+  # 5. sort building supports nulls-ordering directions
+  # ==========================================================================
+
+  describe "build_optimized_query/1 nulls ordering" do
+    test "emits NULLS FIRST/LAST for the four nulls-ordering directions" do
+      sorts = [
+        {:a, :asc_nils_first},
+        {:b, :asc_nils_last},
+        {:c, :desc_nils_first},
+        {:d, :desc_nils_last},
+        {:e, :asc}
+      ]
+
+      {sql, _} = QueryBuilder.build_optimized_query(query(%{sorts: sorts}))
+
+      assert sql ==
+               "SELECT * FROM `users` ORDER BY `a` ASC NULLS FIRST, `b` ASC NULLS LAST, " <>
+                 "`c` DESC NULLS FIRST, `d` DESC NULLS LAST, `e` ASC"
+    end
+
+    test "can?/2 claims nulls-ordering sorts are supported" do
+      assert DataLayer.can?(nil, {:sort, :asc_nils_first})
+      assert DataLayer.can?(nil, {:sort, :desc_nils_last})
+    end
+  end
+
+  # ==========================================================================
+  # 14. collect_columns/1 handles :not expressions
+  # ==========================================================================
+
+  describe "get_filter_columns/1 :not handling" do
+    test "collects columns from a BooleanExpression :not" do
+      expr = %Ash.Query.BooleanExpression{
+        op: :not,
+        left: nil,
+        right: %{operator: :eq, left: %{name: :hidden}, right: %{value: true}}
+      }
+
+      assert QueryBuilder.get_filter_columns([expr]) == [:hidden]
+    end
+
+    test "collects columns from an Ash.Query.Not struct" do
+      expr = %Ash.Query.Not{
+        expression: %{operator: :eq, left: %{name: :archived}, right: %{value: true}}
+      }
+
+      assert QueryBuilder.get_filter_columns([expr]) == [:archived]
     end
   end
 end

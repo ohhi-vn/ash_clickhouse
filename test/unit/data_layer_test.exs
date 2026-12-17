@@ -52,4 +52,69 @@ defmodule AshClickhouse.DataLayerTest do
       assert DataLayer.source(AshClickhouse.TestResource) == "test_users"
     end
   end
+
+  # ==========================================================================
+  # 9. can?/2 single source of truth via @supported_features
+  # ==========================================================================
+
+  describe "can?/2 supported features" do
+    test "every feature in @supported_features resolves to true" do
+      for feature <- DataLayer.supported_features() do
+        assert DataLayer.can?(nil, feature), "expected #{inspect(feature)} to be supported"
+      end
+    end
+
+    test "explicitly-unsupported features resolve to false" do
+      for feature <- [
+            :transact,
+            :lock,
+            :keyset,
+            :upsert,
+            {:atomic, :something},
+            :aggregate_filter,
+            :aggregate_sort,
+            :update_many,
+            :composite_type,
+            :through_relationship,
+            :bulk_create_with_partial_success,
+            :bulk_upsert_return_skipped
+          ] do
+        refute DataLayer.can?(nil, feature), "expected #{inspect(feature)} to be unsupported"
+      end
+    end
+
+    test ":offset and :calculate resolve via the MapSet fallback" do
+      assert DataLayer.can?(nil, :offset)
+      assert DataLayer.can?(nil, :calculate)
+      assert DataLayer.can?(nil, :action_select)
+    end
+  end
+
+  # ==========================================================================
+  # 10. qualified_table/1 backtick-quotes the table name
+  # ==========================================================================
+
+  describe "qualified_table/1 backtick quoting" do
+    test "quotes both database and table" do
+      defmodule ResourceReservedWordTable do
+        use Ash.Resource,
+          data_layer: AshClickhouse.DataLayer,
+          domain: nil
+
+        import AshClickhouse.DataLayer.Dsl.Macros
+
+        clickhouse do
+          table("order")
+          repo(AshClickhouse.TestRepo)
+          database("select")
+        end
+
+        attributes do
+          uuid_primary_key(:id)
+        end
+      end
+
+      assert DataLayer.qualified_table(ResourceReservedWordTable) == "`select`.`order`"
+    end
+  end
 end

@@ -6,7 +6,7 @@ defmodule AshClickhouse.QueryBuilderComplexTest do
   single query, and the full SELECT-clause assembly so regressions in SQL
   generation are caught early.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias AshClickhouse.DataLayer.QueryBuilder
   alias AshClickhouse.Query
@@ -173,14 +173,11 @@ defmodule AshClickhouse.QueryBuilderComplexTest do
       # Opt into the warn-and-drop behaviour; by default the data layer raises
       # (fail-closed) so an untranslatable filter never silently widens scoping.
       Application.put_env(:ash_clickhouse, :raise_on_untranslatable_filter, false)
+      on_exit(fn -> Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter) end)
 
-      try do
-        assert ExUnit.CaptureLog.capture_log(fn ->
-                 assert where([tree]) == {"", []}
-               end) =~ "dropping untranslatable filter"
-      after
-        Application.delete_env(:ash_clickhouse, :raise_on_untranslatable_filter)
-      end
+      assert ExUnit.CaptureLog.capture_log(fn ->
+               assert where([tree]) == {"", []}
+             end) =~ "dropping untranslatable filter"
     end
   end
 end

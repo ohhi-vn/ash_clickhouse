@@ -3,6 +3,7 @@ defmodule AshClickhouse.MigrationRunnerTest do
   import ExUnit.CaptureLog
 
   alias AshClickhouse.MigrationRunner
+  alias AshClickhouse.Release
   alias AshClickhouse.TestSupport.MigrationRepo
 
   defp unique_module_name, do: "Migration#{System.unique_integer([:positive])}"
@@ -22,6 +23,25 @@ defmodule AshClickhouse.MigrationRunnerTest do
     defmodule #{module} do
       use AshClickhouse.Schema
       def repo, do: AshClickhouse.TestSupport.MigrationRepo
+      def version, do: "#{version}"
+      def change, do: #{inspect(up)}
+      #{down_block}
+    end
+    """
+  end
+
+  defp migration_file_for(module, repo, version, up, down \\ nil) do
+    down_block =
+      case down do
+        nil -> ""
+        [] -> ""
+        statements -> "\n  def down, do: #{inspect(statements)}"
+      end
+
+    """
+    defmodule #{module} do
+      use AshClickhouse.Schema
+      def repo, do: #{inspect(repo)}
       def version, do: "#{version}"
       def change, do: #{inspect(up)}
       #{down_block}
@@ -626,6 +646,123 @@ defmodule AshClickhouse.MigrationRunnerTest do
                MigrationRunner.migrate(MigrationRepo, migration_path: path, logger: true)
 
       assert MigrationRepo.versions() == MapSet.new(["20240101000000"])
+    end
+  end
+
+  # ── MigrationRunner ─────────────────────────────────────────────────────────
+
+  defmodule RunnerFailRepo do
+    def insert_rows("INSERT INTO schema_migrations" <> _, _rows, _opts \\ []), do: {:error, :boom}
+
+    def query("CREATE TABLE IF NOT EXISTS schema_migrations" <> _, []),
+      do: {:ok, AshClickhouse.MigrationRunnerTest.result()}
+
+    def query("SELECT version FROM schema_migrations", []),
+      do: {:ok, AshClickhouse.MigrationRunnerTest.result()}
+
+    def query("ALTER TABLE schema_migrations DELETE WHERE version = ?", _), do: {:error, :boom}
+    def query(_statement, []), do: {:ok, AshClickhouse.MigrationRunnerTest.result()}
+  end
+
+  defmodule WeirdRowsRepo do
+    def query("CREATE TABLE IF NOT EXISTS schema_migrations" <> _, []),
+      do: {:ok, AshClickhouse.MigrationRunnerTest.result()}
+
+    def query("SELECT version FROM schema_migrations", []),
+      do: {:ok, AshClickhouse.MigrationRunnerTest.result([[1, 2], %{"version" => "9"}])}
+
+    def query(_statement, []), do: {:ok, AshClickhouse.MigrationRunnerTest.result()}
+  end
+
+  describe "MigrationRunner failure and fallback paths" do
+    test "migrate/2 returns an error when recording the version fails" do
+      module = unique_module_name()
+
+      path =
+        temp_migration_path([
+          {"20240101000000_x.exs",
+           migration_file_for(module, RunnerFailRepo, "20240101000000", ["SELECT 1"])}
+        ])
+
+      assert {:error, {msg_module, msg}} =
+               MigrationRunner.migrate(RunnerFailRepo, migration_path: path)
+
+      assert to_string(msg_module) == "Elixir." <> module
+      assert msg =~ "failed to record"
+    end
+
+    test "rollback/3 returns an error when deleting the version fails" do
+      defmodule DeleteFailRepo do
+        def query("CREATE TABLE IF NOT EXISTS schema_migrations" <> _, []), do: {:ok, []}
+
+        def query("SELECT version FROM schema_migrations", []),
+          do: {:ok, AshClickhouse.MigrationRunnerTest.result([["20240101000000"]])}
+
+        def query("ALTER TABLE schema_migrations DELETE WHERE version = ?", _),
+          do: {:error, :boom}
+
+        def query(_statement, []), do: {:ok, []}
+      end
+
+      module = unique_module_name()
+
+      path =
+        temp_migration_path([
+          {"20240101000000_x.exs",
+           migration_file_for(module, DeleteFailRepo, "20240101000000", ["SELECT 1"], ["SELECT 2"])}
+        ])
+
+      assert {:error, {msg_module, msg}} =
+               MigrationRunner.rollback(DeleteFailRepo, :all, migration_path: path)
+
+      assert to_string(msg_module) == "Elixir." <> module
+      assert msg =~ "failed to remove"
+    end
+
+    test "migrate/1, run/1 and rollback/2 work with default options" do
+      path = temp_migration_path([])
+      assert {:ok, %{applied: [], skipped: []}} = MigrationRunner.migrate(RunnerFailRepo)
+      assert MigrationRunner.run(RunnerFailRepo, migration_path: path) == :ok
+
+      assert {:ok, %{rolled_back: [], skipped: []}} =
+               MigrationRunner.rollback(RunnerFailRepo, nil)
+    end
+
+    test "rollback/3 with nil target rolls back everything" do
+      module = unique_module_name()
+
+      path =
+        temp_migration_path([
+          {"20240101000000_x.exs",
+           migration_file(module, "20240101000000", ["SELECT 1"], ["SELECT 2"])}
+        ])
+
+      assert Release.migrate(MigrationRepo, [MigrationRepo], migration_path: path) == :ok
+
+      assert {:ok, %{rolled_back: rolled_back, skipped: []}} =
+               MigrationRunner.rollback(MigrationRepo, nil, migration_path: path)
+
+      assert Enum.map(rolled_back, &to_string/1) == ["Elixir." <> module]
+    end
+
+    test "rollback/3 with a non-numeric target stops immediately (lexicographic compare)" do
+      module = unique_module_name()
+
+      path =
+        temp_migration_path([
+          {"20240101000000_x.exs",
+           migration_file(module, "20240101000000", ["SELECT 1"], ["SELECT 2"])}
+        ])
+
+      assert Release.migrate(MigrationRepo, [MigrationRepo], migration_path: path) == :ok
+
+      # "20240101000000" <= "zzz" lexicographically, so nothing is rolled back.
+      assert {:ok, %{rolled_back: [], skipped: []}} =
+               MigrationRunner.rollback(MigrationRepo, "zzz", migration_path: path)
+    end
+
+    test "applied_versions/1 ignores malformed rows" do
+      assert MigrationRunner.applied_versions(WeirdRowsRepo) == ["9"]
     end
   end
 end

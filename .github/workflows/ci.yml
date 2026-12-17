@@ -36,17 +36,8 @@ jobs:
       - name: Install dependencies
         run: mix deps.get
 
-      - name: Compile
-        run: mix compile --warnings-as-errors
-
-      - name: Check formatting
-        run: mix format --check-formatted
-
-      - name: Credo (strict)
-        run: mix credo --strict
-
-      - name: Unit tests
-        run: mix test --exclude integration
+      - name: Quality gate
+        run: mix quality
 
   dialyzer:
     runs-on: ubuntu-latest

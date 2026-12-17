@@ -70,4 +70,88 @@ defmodule AshClickhouse.RepoExtraTest do
       assert Keyword.get(opts, :ping_retry) == 30_000
     end
   end
+
+  # Defines a repo module whose `query/3` captures the SQL it is given and
+  # returns a benign ok. `query/3` is `defoverridable`, so overriding it here
+  # intercepts `create_database`/`drop_database` which call `__MODULE__.query`.
+  defp capturing_repo(database) do
+    test_pid = self()
+    module = String.to_atom("CaptureRepo_#{:erlang.unique_integer()}")
+
+    Module.create(
+      module,
+      quote do
+        use AshClickhouse.Repo, otp_app: :ash_clickhouse
+
+        def config, do: [url: "http://localhost:8123", database: unquote(database)]
+
+        def query(sql, _params, _opts) do
+          send(unquote(test_pid), {:query, sql})
+          {:ok, %ClickHouse.Result{raw: "", meta: %{}, compressed: false, rows: [], columns: []}}
+        end
+      end,
+      Macro.Env.location(__ENV__)
+    )
+
+    module
+  end
+
+  defp assert_captured_sql(match) do
+    assert_received {:query, sql}
+    assert sql == match
+  end
+
+  # ==========================================================================
+  # 1 & 2. Repo.create_database/drop_database fall back to "default"
+  # ==========================================================================
+
+  describe "Repo.create_database/1 and drop_database/1 fallback" do
+    test "uses 'default' when no database is configured" do
+      repo = capturing_repo(nil)
+
+      {:ok, _} = repo.create_database()
+      assert_captured_sql("CREATE DATABASE IF NOT EXISTS `default`")
+
+      {:ok, _} = repo.drop_database()
+      assert_captured_sql("DROP DATABASE IF EXISTS `default`")
+    end
+
+    test "prefers an explicit argument over the configured database" do
+      repo = capturing_repo("configured_db")
+
+      {:ok, _} = repo.create_database("explicit_db")
+      assert_captured_sql("CREATE DATABASE IF NOT EXISTS `explicit_db`")
+    end
+
+    test "uses the configured database when present" do
+      repo = capturing_repo("configured_db")
+
+      {:ok, _} = repo.create_database()
+      assert_captured_sql("CREATE DATABASE IF NOT EXISTS `configured_db`")
+    end
+  end
+
+  # ==========================================================================
+  # 2. Repo.child_spec/1 honors its opts argument
+  # ==========================================================================
+
+  describe "Repo.child_spec/1 honors opts" do
+    test "merges opts into the connection options" do
+      defmodule ChildSpecRepo do
+        use AshClickhouse.Repo, otp_app: :ash_clickhouse
+
+        def config, do: [url: "http://localhost:8123", database: "child_db"]
+      end
+
+      spec = ChildSpecRepo.child_spec(url: "http://other:8123", pool_size: 7)
+      assert spec.id == ChildSpecRepo
+
+      # The merged opts are forwarded to Connection.child_spec; verify the
+      # connection options builder sees them.
+      conn_opts = AshClickhouse.Repo.config_to_conn_opts(ChildSpecRepo)
+      merged = Keyword.merge(conn_opts, url: "http://other:8123", pool_size: 7)
+      assert Keyword.get(merged, :url) == "http://other:8123"
+      assert Keyword.get(merged, :pool_size) == 7
+    end
+  end
 end

@@ -31,6 +31,18 @@ Each event carries the following metadata:
 The `:stop` and `:exception` events also include the result/error in the
 standard `:telemetry.span/3` measurement and result tuples.
 
+## Debug logging
+
+At `:debug` level, the data layer logs every read query as
+`AshClickhouse: <sql> <params>` (the SQL text plus the bound parameter
+values). The line is formatted lazily — it is only built when debug logging
+is enabled for the logger — so it costs nothing when `Logger` is at
+`:info` or above.
+
+> **Warning:** bound parameters are row data. Do not enable `:debug` for
+> `AshClickhouse.DataLayer` in production unless you are comfortable with
+> that data appearing in your logs.
+
 ## Attaching a handler
 
 ```elixir

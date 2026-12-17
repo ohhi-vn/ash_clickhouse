@@ -9,7 +9,7 @@ defmodule AshClickhouse.FilterExpressionsTest do
   `set_tenant/3` (attribute-based multitenancy), so it must keep reaching the
   same translation as the modern struct shapes.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias AshClickhouse.DataLayer
   alias AshClickhouse.DataLayer.QueryBuilder
@@ -107,6 +107,40 @@ defmodule AshClickhouse.FilterExpressionsTest do
     test "an unknown expression does not normalise" do
       assert :error == QueryBuilder.normalize_expression(:not_an_expression)
       assert :error == QueryBuilder.normalize_expression(%{name: :a})
+    end
+  end
+
+  describe "value expression normalization edge cases" do
+    test "normalizes special value operator structs and rejects unknown ones" do
+      concat = %Ash.Query.Operator.Basic.Concat{left: :a, right: :b}
+
+      assert {:ok, :<>, :a, :b} ==
+               QueryBuilder.normalize_value_expression(concat)
+
+      assert :error ==
+               QueryBuilder.normalize_value_expression(%Ash.Query.Operator.In{
+                 left: :a,
+                 right: [1]
+               })
+
+      assert :error == QueryBuilder.normalize_value_expression(123)
+    end
+
+    test "rejects supported functions with the wrong arity" do
+      assert :error ==
+               QueryBuilder.normalize_expression(%Ash.Query.Function.IsNil{arguments: []})
+
+      assert :error ==
+               QueryBuilder.normalize_expression(%Ash.Query.Function.Contains{
+                 arguments: [%Ash.Query.Ref{attribute: :name, relationship_path: []}]
+               })
+    end
+
+    test "rejects published functions with the wrong arity" do
+      assert :error ==
+               QueryBuilder.normalize_expression(%AshClickhouse.Functions.Match{
+                 arguments: [%Ash.Query.Ref{attribute: :name, relationship_path: []}]
+               })
     end
   end
 

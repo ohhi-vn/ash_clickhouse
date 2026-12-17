@@ -1,6 +1,7 @@
 defmodule AshClickhouse.MigrationGenerator do
   @moduledoc "Generates ClickHouse migration files and resource snapshots."
 
+  alias Ash.Resource.Info
   alias AshClickhouse.DataLayer.Dsl
   alias AshClickhouse.DataLayer.Types
   alias AshClickhouse.Migration
@@ -82,7 +83,7 @@ defmodule AshClickhouse.MigrationGenerator do
       "partition_by" => Dsl.partition_by(resource),
       "attributes" =>
         resource
-        |> Ash.Resource.Info.attributes()
+        |> Info.attributes()
         |> Enum.sort_by(&to_string(&1.name))
         |> Enum.map(fn attr ->
           %{
@@ -218,7 +219,7 @@ defmodule AshClickhouse.MigrationGenerator do
     resources
     |> Enum.map(&resource_key/1)
     |> Enum.each(fn key ->
-      File.rm(Path.join(opts.snapshot_path, "#{key}_dev.json"))
+      _ = File.rm(Path.join(opts.snapshot_path, "#{key}_dev.json"))
 
       opts.migration_path
       |> Path.join("*_#{String.replace(key, ".", "_")}_dev.exs")

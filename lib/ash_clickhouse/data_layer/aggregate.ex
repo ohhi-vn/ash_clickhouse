@@ -25,7 +25,7 @@ defmodule AshClickhouse.DataLayer.Aggregate do
   (`aggregate.name => value`).
   """
   @spec run(Enumerable.t(), Ash.Resource.t(), module(), String.t(), String.t(), list()) ::
-          {:ok, map()} | {:error, term()}
+          map() | {:error, term()}
   def run(aggregates, resource, repo, qualified, where_clause, where_params) do
     Enum.reduce_while(aggregates, %{}, fn aggregate, acc ->
       case build_aggregate_query(aggregate, qualified, where_clause, where_params, resource) do
